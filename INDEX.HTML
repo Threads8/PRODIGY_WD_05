@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Modern Weather App</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@100;200;300;400;500;600;700&display=swap" rel="stylesheet">
+    
+    <style>
+        
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+
+        
+        .loader {
+            border: 4px solid rgba(255, 255, 255, 0.3);
+            border-radius: 50%;
+            border-top: 4px solid #ffffff;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+            margin: 20px auto;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        
+        
+        #hourly-forecast::-webkit-scrollbar {
+            display: none;
+        }
+        #hourly-forecast {
+            -ms-overflow-style: none;  
+            scrollbar-width: none; 
+        }
+    </style>
+</head>
+<body class="bg-gradient-to-b from-blue-500 to-cyan-400 min-h-screen text-white p-4 md:p-8 transition-all duration-500" id="app-background">
+
+    <main class="max-w-sm mx-auto space-y-6">
+        
+        <!-- Search Bar -->
+        <div>
+            <input type="text" id="search-box" class="w-full bg-white/20 backdrop-blur-md rounded-lg p-3 text-white placeholder-white/70 focus:outline-none focus:ring-2 focus:ring-white/50" placeholder="Search for a city...">
+        </div>
+
+        <!-- Loader -->
+        <div id="loader" class="loader hidden"></div>
+
+        <!-- Error Message -->
+        <div id="error-message" class="text-center text-yellow-300 bg-red-800/50 p-3 rounded-lg hidden"></div>
+
+        <!-- Weather Content -->
+        <div id="weather-container" class="space-y-6 opacity-0 transition-opacity duration-500">
+            
+            <!-- Main Display -->
+            <div>
+                <h1 class="text-3xl font-semibold" id="location-name">--</h1>
+                <p class="text-8xl font-thin tracking-tighter" id="main-temp">0°</p>
+                <p class="text-2xl font-light" id="weather-description">Loading...</p>
+                
+                <div class="font-light mt-2">
+                    <span id="hi-lo-temp">H: 0° / L: 0°</span>
+                    <span class="ml-4" id="feels-like">Feels like: 0°</span>
+                </div>
+                <p class="text-sm font-light mt-1" id="current-time">--</p>
+            </div>
+
+            <!-- Summary Card -->
+            <div class="bg-white/10 backdrop-blur-md rounded-xl p-4 shadow-lg">
+                <p id="today-summary" class="font-medium">Fetching summary...</p>
+            </div>
+
+            <!-- Hourly Forecast Card -->
+            <div class="bg-white/10 backdrop-blur-md rounded-xl p-4 shadow-lg">
+                <h3 class="font-semibold mb-3">Hourly Forecast</h3>
+                <div id="hourly-forecast" class="flex space-x-4 overflow-x-auto pb-2">
+                    <!-- Hourly items will be injected here -->
+                    <div class="flex flex-col items-center space-y-1">
+                        <p class="text-sm font-light">Now</p>
+                        <p class="text-2xl">☀️</p>
+                        <p class="font-medium">0°</p>
+                        <p class="text-xs text-blue-200">0%</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Today's Temperature Card -->
+            <div class="bg-white/10 backdrop-blur-md rounded-xl p-4 shadow-lg">
+                <h3 class="font-semibold mb-2">Today's Temperature</h3>
+                <div class="flex justify-between items-center">
+                    <p class="text-lg" id="temp-comparison">--</p>
+                    <p class="text-2xl" id="temp-arrow">~</p>
+                </div>
+            </div>
+
+        </div>
+
+    </main>
+
+    <script>
+        
+        const searchBox = document.getElementById('search-box');
+        const loader = document.getElementById('loader');
+        const errorMessage = document.getElementById('error-message');
+        const weatherContainer = document.getElementById('weather-container');
+        const appBackground = document.getElementById('app-background');
+        
+       
+        const locationNameEl = document.getElementById('location-name');
+        const mainTempEl = document.getElementById('main-temp');
+        const weatherDescriptionEl = document.getElementById('weather-description');
+        const hiLoTempEl = document.getElementById('hi-lo-temp');
+        const feelsLikeEl = document.getElementById('feels-like');
+        const currentTimeEl = document.getElementById('current-time');
+        const todaySummaryEl = document.getElementById('today-summary');
+        const hourlyForecastEl = document.getElementById('hourly-forecast');
+        const tempComparisonEl = document.getElementById('temp-comparison');
+        const tempArrowEl = document.getElementById('temp-arrow');
+
+        
+        document.addEventListener('DOMContentLoaded', init);
+
+        function init() {
+            searchBox.addEventListener('keypress', handleSearch);
+            getUserLocation();
+        }
+
+        
+        function getUserLocation() {
+            if (navigator.geolocation) {
+                showLoading();
+                navigator.geolocation.getCurrentPosition(
+                    (position) => {
+                        const { latitude, longitude } = position.coords;
+                        // Use a reverse geocoding API to get the city name
+                        fetchCityNameAndWeather(latitude, longitude);
+                    },
+                    (error) => {
+                        console.warn("Geolocation error:", error.message);
+                        hideLoading();
+                        
+                        showError("Could not get your location. Please search for a city.");
+                    }
+                );
+            } else {
+                hideLoading();
+                showError("Geolocation is not supported by your browser.");
+            }
+        }
+
+        
+        function handleSearch(event) {
+            if (event.key === 'Enter') {
+                const city = searchBox.value.trim();
+                if (city) {
+                    fetchGeocode(city);
+                }
+            }
+        }
+
+        
+        async function fetchCityNameAndWeather(lat, lon) {
+            showLoading();
+            try {
+                // Using Open-Meteo's geocoding for reverse lookup
+                const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?latitude=${lat}&longitude=${lon}&count=1`;
+                const geoRes = await fetch(geoUrl);
+                if (!geoRes.ok) throw new Error("Failed to fetch city name");
+                
+                const geoData = await geoRes.json();
+                let cityName = "Your Location";
+                if (geoData.results && geoData.results.length > 0) {
+                    // Try to find a city, otherwise use administrative area
+                    cityName = geoData.results[0].name || geoData.results[0].admin1 || "Nearby";
+                }
+                
+                fetchWeather(lat, lon, cityName);
+
+            } catch (error) {
+                console.error("Reverse geocoding error:", error);
+               
+                fetchWeather(lat, lon, "Your Location");
+            }
+        }
+
+
+       
+        async function fetchGeocode(city) {
+            showLoading();
+            clearError();
+            try {
+                const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1`;
+                const response = await fetch(url);
+                if (!response.ok) throw new Error('Network response was not ok');
+                
+                const data = await response.json();
+                
+                if (data.results && data.results.length > 0) {
+                    const { latitude, longitude, name } = data.results[0];
+                    fetchWeather(latitude, longitude, name);
+                } else {
+                    showError(`City not found: "${city}"`);
+                }
+            } catch (error) {
+                console.error("Geocoding fetch error:", error);
+                showError("Could not fetch location data.");
+            }
+        }
+
+       
+        async function fetchWeather(lat, lon, name) {
+            showLoading();
+            try {
+                const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code&hourly=temperature_2m,precipitation_probability,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&past_days=1`;
+                
+                const response = await fetch(weatherUrl);
+                if (!response.ok) throw new Error('Weather data not available');
+                
+                const data = await response.json();
+                updateUI(data, name);
+                
+            } catch (error) {
+                console.error("Weather fetch error:", error);
+                showError("Could not fetch weather data.");
+            } finally {
+                hideLoading();
+            }
+        }
+
+        
+        function updateUI(data, name) {
+            
+            const { current, daily, hourly, current_units: units } = data;
+            
+            locationNameEl.textContent = name;
+            mainTempEl.textContent = `${Math.round(current.temperature_2m)}°`;
+            
+            const { description, icon } = getWeatherInfo(current.weather_code, current.is_day);
+            weatherDescriptionEl.textContent = description;
+
+            
+            hiLoTempEl.textContent = `H: ${Math.round(daily.temperature_2m_max[1])}° / L: ${Math.round(daily.temperature_2m_min[1])}°`;
+            feelsLikeEl.textContent = `Feels like: ${Math.round(current.apparent_temperature)}°`;
+            
+            const now = new Date(current.time);
+            currentTimeEl.textContent = now.toLocaleDateString(undefined, {
+                weekday: 'short',
+                month: 'short',
+                day: 'numeric'
+            }) + ', ' + now.toLocaleTimeString(undefined, {
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: true
+            });
+
+            
+            todaySummaryEl.textContent = getTodaySummary(current, daily);
+
+           
+            hourlyForecastEl.innerHTML = ''; 
+            
+            
+            const startIndex = hourly.time.findIndex(time => new Date(time) >= now);
+            
+            
+            for (let i = startIndex; i < startIndex + 6; i++) {
+                if (!hourly.time[i]) break; // Stop if data ends
+
+                const time = new Date(hourly.time[i]);
+                const hour = time.toLocaleTimeString(undefined, { hour: 'numeric', hour12: true }).toLowerCase();
+                const { icon: hourlyIcon } = getWeatherInfo(hourly.weather_code[i], current.is_day); // Assume 'is_day' persists for a few hours
+                const temp = Math.round(hourly.temperature_2m[i]);
+                const precip = hourly.precipitation_probability[i];
+
+                const hourlyItem = `
+                    <div class="flex flex-col items-center space-y-1 p-2 min-w-[60px]">
+                        <p class="text-sm font-light">${i === startIndex ? 'Now' : hour}</p>
+                        <p class="text-2xl">${hourlyIcon}</p>
+                        <p class="font-medium">${temp}°</p>
+                        <p class="text-xs text-blue-200">${precip}%</p>
+                    </div>
+                `;
+                hourlyForecastEl.innerHTML += hourlyItem;
+            }
+
+           
+            const yesterdayMax = daily.temperature_2m_max[0];
+            const todayMax = daily.temperature_2m_max[1];
+            const diff = todayMax - yesterdayMax;
+            
+            if (Math.abs(diff) < 2) {
+                tempComparisonEl.textContent = "Almost the same as yesterday";
+                tempArrowEl.textContent = "≈";
+            } else if (diff > 0) {
+                tempComparisonEl.textContent = "Warmer than yesterday";
+                tempArrowEl.textContent = "↑";
+                tempArrowEl.classList.add('text-red-300');
+            } else {
+                tempComparisonEl.textContent = "Cooler than yesterday";
+                tempArrowEl.textContent = "↓";
+                tempArrowEl.classList.add('text-blue-300');
+            }
+
+            
+            updateBackground(current.weather_code, current.is_day);
+
+            
+            weatherContainer.classList.remove('opacity-0');
+            clearError();
+        }
+
+        
+        function updateBackground(code, isDay) {
+            appBackground.classList.remove('from-blue-500', 'to-cyan-400', 'from-gray-700', 'to-gray-900', 'from-blue-700', 'to-gray-800');
+
+            if (!isDay) {
+               
+                appBackground.classList.add('from-gray-700', 'to-gray-900');
+            } else if (code >= 51 && code <= 99) {
+               
+                appBackground.classList.add('from-blue-700', 'to-gray-800');
+            } else {
+                
+                appBackground.classList.add('from-blue-500', 'to-cyan-400');
+            }
+        }
+
+       
+        function getTodaySummary(current, daily) {
+            const maxTemp = Math.round(daily.temperature_2m_max[1]);
+            const minTemp = Math.round(daily.temperature_2m_min[1]);
+            const description = getWeatherInfo(current.weather_code, current.is_day).description.toLowerCase();
+            
+            return `${description.charAt(0).toUpperCase() + description.slice(1)}. Highs around ${maxTemp}°C and lows around ${minTemp}°C.`;
+        }
+
+        
+        function getWeatherInfo(code, isDay) {
+            let description = "Clear";
+            let icon = "☀️"; 
+            if (!isDay) {
+                icon = "🌙"; 
+            }
+
+            switch (code) {
+                case 0:
+                    description = "Clear sky";
+                    icon = isDay ? "☀️" : "🌙";
+                    break;
+                case 1:
+                    description = "Mainly clear";
+                    icon = isDay ? "🌤️" : "☁️";
+                    break;
+                case 2:
+                    description = "Partly cloudy";
+                    icon = isDay ? "🌥️" : "☁️";
+                    break;
+                case 3:
+                    description = "Overcast";
+                    icon = "☁️";
+                    break;
+                case 45:
+                case 48:
+                    description = "Fog";
+                    icon = "🌫️";
+                    break;
+                case 51:
+                case 53:
+                case 55:
+                    description = "Drizzle";
+                    icon = "🌦️";
+                    break;
+                case 61:
+                case 63:
+                case 65:
+                    description = "Rain";
+                    icon = "🌧️";
+                    break;
+                case 66:
+                case 67:
+                    description = "Freezing rain";
+                    icon = "🥶";
+                    break;
+                case 71:
+                case 73:
+                case 75:
+                    description = "Snow fall";
+                    icon = "🌨️";
+                    break;
+                case 77:
+                    description = "Snow grains";
+                    icon = "🌨️";
+                    break;
+                case 80:
+                case 81:
+                case 82:
+                    description = "Rain showers";
+                    icon = "🌧️";
+                    break;
+                case 85:
+                case 86:
+                    description = "Snow showers";
+                    icon = "🌨️";
+                    break;
+                case 95:
+                    description = "Thunderstorm";
+                    icon = "🌩️";
+                    break;
+                case 96:
+                case 99:
+                    description = "Thunderstorm with hail";
+                    icon = "⛈️";
+                    break;
+                default:
+                    description = "Clear";
+                    icon = isDay ? "☀️" : "🌙";
+            }
+            return { description, icon };
+        }
+
+       
+        function showLoading() {
+            loader.classList.remove('hidden');
+            weatherContainer.classList.add('opacity-0');
+        }
+
+        function hideLoading() {
+            loader.classList.add('hidden');
+        }
+
+        function showError(message) {
+            errorMessage.textContent = message;
+            errorMessage.classList.remove('hidden');
+            hideLoading();
+            weatherContainer.classList.add('opacity-0');
+        }
+
+        function clearError() {
+            errorMessage.classList.add('hidden');
+        }
+
+    </script>
+</body>
+</html>
+
